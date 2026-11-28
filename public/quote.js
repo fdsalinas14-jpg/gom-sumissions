@@ -39,10 +39,11 @@ export async function startEdit(id) {
       key: `e${i}${Date.now()}`, productId: l.productId, qty: l.qty, base: String(l.base ?? ''),
       commission: String(l.commissionUnit ?? r2((Number(l.price) || 0) - (Number(l.base) || 0) - (Number(l.directeurUnit) || 0))),
       directeur: l.directeurUnit ? String(l.directeurUnit) : '', hadDirecteur: Number(l.directeurUnit) > 0, special: !!l.special,
+      ...(l.customDesc ? { desc: l.description } : {}),
       snap: { name: l.name, model: l.model, description: l.description, attachments: l.attachments || [], basePrice: l.basePrice || 0, minPrice: l.minPrice || 0 },
     })),
     addons: Object.fromEntries(e.lines.filter((l) => l.kind === 'addon').map((l) => [l.addonId, {
-      qty: l.qty, price: String(l.price), snap: { kind: l.addonKind, name: l.name, model: l.model, descriptionFr: l.description, descriptionEn: l.description, price: l.price, tax: l.tax, priceMode: l.unit === 'ft' ? 'per_foot' : l.unit === 'head' ? 'per_head' : 'fixed', editable: true },
+      qty: l.qty, price: String(l.price), ...(l.customDesc ? { desc: l.description } : {}), snap: { kind: l.addonKind, name: l.name, model: l.model, descriptionFr: l.description, descriptionEn: l.description, price: l.price, tax: l.tax, priceMode: l.unit === 'ft' ? 'per_foot' : l.unit === 'head' ? 'per_head' : 'fixed', editable: true },
     }])),
   });
   save();
@@ -81,13 +82,13 @@ function draftLines() {
       // comisión escrita por el vendedor; vacía = % del vendedor
       commissionUnit: it.commission != null && it.commission !== '' && Number.isFinite(num(it.commission)) ? num(it.commission) : null,
       directeurUnit: (directeurOn() || it.hadDirecteur) && Number.isFinite(num(it.directeur)) && num(it.directeur) > 0 ? num(it.directeur) : 0,
-      description: p ? withRebate((en && p.descriptionEn) || p.descriptionFr, p, Q.lang) : s.description, attachments: s.attachments || [],
+      description: it.desc ?? (p ? withRebate((en && p.descriptionEn) || p.descriptionFr, p, Q.lang) : s.description), custom: it.desc != null, ref: it, attachments: s.attachments || [],
       minPrice: p ? (p.minPrice > 0 ? Math.max(0, p.minPrice - specialCut(it)) : 0) : s.minPrice || 0,
     };
   });
   const ad = orderedAddons().map(({ v, a }) => ({
     kind: 'addon', name: a.name, model: a.model || '', qty: v.qty, price: addonPrice(a, v), tax: a.tax,
-    description: (en && a.descriptionEn) || a.descriptionFr, unit: a.priceMode === 'per_foot' ? 'ft' : a.priceMode === 'per_head' ? 'head' : '',
+    description: v.desc ?? ((en && a.descriptionEn) || a.descriptionFr), custom: v.desc != null, ref: v, unit: a.priceMode === 'per_foot' ? 'ft' : a.priceMode === 'per_head' ? 'head' : '',
   }));
   const priced = priceLines([...eq, ...ad], pctOf(Q.seller));
   return { lines: priced, totals: totals(priced) };
@@ -100,8 +101,9 @@ const payload = () => {
     ...Q.items.map((it, i) => ({
       type: 'product', productId: it.productId, qty: it.qty, base: it.base, commission: lines[i].commissionUnit,
       ...(directeurOn() || it.hadDirecteur ? { directeur: lines[i].directeurUnit || '' } : {}), ...(it.special ? { special: true } : {}),
+      ...(it.desc != null ? { description: it.desc } : {}),
     })),
-    ...orderedAddons().map(({ id, v, a }) => ({ type: 'addon', addonId: id, qty: v.qty, ...(a.editable ? { price: v.price } : {}) })),
+    ...orderedAddons().map(({ id, v, a }) => ({ type: 'addon', addonId: id, qty: v.qty, ...(a.editable ? { price: v.price } : {}), ...(v.desc != null ? { description: v.desc } : {}) })),
   ],
   };
 };
@@ -467,7 +469,29 @@ const previewCol = () => h('div', { class: 'pv-col' },
     h('div', { class: 'pv-sticky', 'data-preview': '' }, preview())));
 
 /* ---------- Paso 4: verificar y enviar ---------- */
-function renderStep4() {
+// Modificar a mano el texto de una línea (solo en esta soumission; el catálogo no cambia)
+function descEditor(l, paint) {
+  const ref = l.ref;
+  if (!ref) return null;
+  const box = h('div');
+  const open = () => {
+    const ta = h('textarea', { class: 'in desc-edit', rows: 10 }, ref.desc ?? l.description ?? '');
+    fill(box, h('div', { class: 'desc-panel' },
+      h('p', { class: 'muted small' }, t('editTextHelp')), ta,
+      h('div', { class: 'tools' },
+        h('button', { class: 'btn hi', type: 'button', onclick: () => { ref.desc = ta.value; save(); paint(); } }, t('saveText')),
+        ref.desc != null ? h('button', { class: 'btn', type: 'button', onclick: () => { delete ref.desc; save(); paint(); } }, t('resetText')) : null,
+        h('button', { class: 'link', type: 'button', onclick: () => fill(box, btn()) }, t('cancel')))));
+    ta.focus();
+  };
+  const btn = () => h('div', { class: 'desc-tools' },
+    l.custom ? h('span', { class: 'chip custom-chip' }, t('textEdited')) : null,
+    h('button', { class: 'link', type: 'button', onclick: open }, `✎ ${t('editText')}`));
+  fill(box, btn());
+  return box;
+}
+
+function renderStep4(paint) {
   const { lines, totals: tt } = draftLines();
   const c = Q.contact;
   const err = h('div');
@@ -523,7 +547,8 @@ function renderStep4() {
         h('ul', { class: 'summary sum-lines' }, lines.map((l) => h('li', { class: 'sum-line' },
           h('div', { class: 'sum-head' }, h('span', {}, `${l.unit === 'ft' ? `${l.qty} ${t('ftShort')}` : `${l.qty} ×`} ${l.name}`), h('span', {}, m(l.amount))),
           l.model ? h('div', { class: 'muted small' }, `${t('modelLabel')}: ${l.model}`) : null,
-          l.description ? richText(l.description, 'rt line-desc') : null))),
+          l.description ? richText(l.description, 'rt line-desc') : null,
+          locked ? null : descEditor(l, paint)))),
         h('ul', { class: 'summary' },
           h('li', {}, h('span', {}, t('subtotal')), h('span', {}, m(tt.subtotal))),
           h('li', {}, h('span', {}, 'TPS (5 %)'), h('span', {}, m(tt.tps))),

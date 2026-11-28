@@ -8,7 +8,7 @@ import { viewWizard, startNew, startEdit, resetDraft, hasDraft } from './quote.j
 import { viewCatalog, viewProductEdit, viewAddonEdit, viewSellers, viewSellerEdit, viewSettings } from './backoffice.js';
 
 const root = document.getElementById('app');
-const STATUSES = ['draft', 'sent', 'reminder', 'accepted', 'lost', 'paid'];
+const STATUSES = ['draft', 'sent', 'reminder', 'accepted', 'deposit', 'financing', 'lost', 'paid'];
 
 /* ================= Navegación ================= */
 async function boot() {
@@ -205,7 +205,7 @@ function quoteCard(e) {
     h('div', {},
       h('div', { class: 'q-who' }, e.contact?.name || '—'),
       h('div', { class: 'q-what' }, [quoteNo(e.number), fmtDate(e.createdAt, false), adm || e.seller !== S.user.name ? sellerName(e.seller) : null].filter(Boolean).join(' · '))),
-    h('div', { class: 'q-amt' }, m(e.total)),
+    h('div', { class: 'q-amt' }, m(e.total), e.paidAmount > 0 && e.balance > 0 ? h('span', { class: 'muted small block' }, `${t('balance')} ${m(e.balance)}`) : null),
     h('div', { class: 'q-chips' }, statusChip(e.status), e.status === 'paid' && e.reviewStatus !== 'none' ? reviewChip(e.reviewStatus) : null)));
 }
 
@@ -263,13 +263,53 @@ function detail({ estimate: e, pdf, sign, events }, reload) {
   };
   const openBtn = (label, cls, action, btnLabel = label) => h('button', { class: `btn ${cls}`, type: 'button', disabled: !c.email && !c.phone, onclick: () => channelPanel(action, btnLabel) }, label);
 
+  // Panel de pago: paiement complet, acompte (monto) o financement
+  const payPanel = () => {
+    const methods = [['transfer', t('pm_transfer')], ['cheque', t('pm_cheque')], ['cash', t('pm_cash')], ['card', t('pm_card')], ['other', t('pm_other')]];
+    const st = { kind: 'full' };
+    const amountIn = input({ inputmode: 'decimal', placeholder: '2000' });
+    const methodSel = select(methods, 'transfer');
+    const dateIn = input({ type: 'date', value: new Date().toISOString().slice(0, 10) });
+    const noteIn = input({ placeholder: t('payNotePh') });
+    const providerIn = input({ placeholder: 'Financeit, Desjardins…' });
+    const extra = h('div');
+    const kinds = [['full', `${t('payFull')} — ${m(e.balance)}`], ['deposit', t('payDeposit')]];
+    if (e.status !== 'financing') kinds.push(['financing', t('payFinancing')]);
+    const paint = () => fill(extra, st.kind === 'financing'
+      ? [field(t('finProvider'), providerIn, t('finHelp'))]
+      : [st.kind === 'deposit' ? field(t('payAmount'), amountIn, `${t('balance')}: ${m(e.balance)}`) : null,
+        h('div', { class: 'two-col' }, field(t('payMethod'), methodSel), field(t('payDate'), dateIn)), field(t('payNote'), noteIn)]);
+    const radios = h('div', { class: 'pay-kinds' }, kinds.map(([k, label]) => h('label', { class: 'pay-kind' },
+      h('input', { type: 'radio', name: 'paykind', value: k, checked: k === st.kind, onchange: () => { st.kind = k; paint(); } }), h('span', {}, label))));
+    paint();
+    fill(panel, h('div', { class: 'card send-panel' },
+      h('p', { class: 'h3' }, t('actPayment')),
+      h('ul', { class: 'summary' },
+        h('li', {}, h('span', {}, t('total')), h('span', {}, m(e.total))),
+        e.paidAmount > 0 ? h('li', {}, h('span', {}, t('alreadyPaid')), h('span', {}, m(e.paidAmount))) : null,
+        h('li', { class: 'strong' }, h('span', {}, t('balance')), h('span', {}, m(e.balance)))),
+      radios, extra,
+      h('div', { class: 'final-btns' },
+        busyBtn(t('confirm'), 'big hi', async () => {
+          if (st.kind === 'financing') { await run('financing', { step: 'start', provider: providerIn.value }); return; }
+          if (st.kind === 'deposit' && !(Number(String(amountIn.value).replace(',', '.').replace(/\s/g, '')) > 0)) { fill(err, alertBox(t('payAmountReq'))); return; }
+          await run('payment', { kind: st.kind, amount: amountIn.value, method: methodSel.value, date: dateIn.value, note: noteIn.value });
+        }, err),
+        h('button', { class: 'btn big', type: 'button', onclick: () => fill(panel) }, t('cancel')))));
+    panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
   const S_ = e.status;
   const actions = [];
   if (!canWrite) { /* lecture seule */ } else {
   if (S_ === 'draft') actions.push(openBtn(t('actSend'), 'big hi', 'send'));
   if (S_ === 'sent' || S_ === 'reminder') actions.push(openBtn(t('actRemind'), 'big hi', 'remind'));
   if (['draft', 'sent', 'reminder', 'lost'].includes(S_)) actions.push(act(t('actAccept'), 'big ok', 'accept'));
-  if (['sent', 'reminder', 'accepted'].includes(S_)) actions.push(act(t('actPay'), 'big ok', 'pay'));
+  if (['sent', 'reminder', 'accepted', 'deposit', 'financing'].includes(S_)) actions.push(h('button', { class: 'btn big ok', type: 'button', onclick: () => payPanel() }, t('actPayment')));
+  if (S_ === 'financing') {
+    actions.push(busyBtn(t('finApproved'), 'big ok', () => run('financing', { step: 'approved' }), err));
+    actions.push(busyBtn(t('finDenied'), 'big danger-outline', () => run('financing', { step: 'denied' }), err));
+  }
   if (S_ === 'paid') {
     if (e.reviewStatus === 'none' || e.reviewStatus === 'not_completed') actions.push(openBtn(t('actReview'), 'big hi', 'review_request'));
     if (e.reviewStatus !== 'completed') actions.push(act(t('actReviewDone'), 'big ok', 'review_done'));
@@ -277,7 +317,7 @@ function detail({ estimate: e, pdf, sign, events }, reload) {
   }
   if (editable) actions.push(h('button', { class: 'btn big', type: 'button', onclick: () => go(`q/${e.id}/edit`) }, t('edit')));
   if (S_ === 'sent' || S_ === 'reminder') actions.push(openBtn(t('actResend'), 'big', 'send'));
-  if (['draft', 'sent', 'reminder', 'accepted'].includes(S_)) actions.push(act(t('actLose'), 'big danger-outline', 'lose'));
+  if (['draft', 'sent', 'reminder', 'accepted', 'deposit', 'financing'].includes(S_)) actions.push(act(t('actLose'), 'big danger-outline', 'lose'));
   }
 
   const statusFix = adm ? (() => {
@@ -302,6 +342,8 @@ function detail({ estimate: e, pdf, sign, events }, reload) {
     h('div', { class: 'card' },
       h('div', { class: 'grand first' }, h('span', {}, t('total')), h('strong', {}, m(e.total))),
       h('p', { class: 'muted' }, `${t('seller')}: ${sellerName(e.seller)} · ${fmtDate(e.createdAt, false)}`),
+      e.paidAmount > 0 ? h('p', { class: 'pay-line' }, `${t('alreadyPaid')}: ${m(e.paidAmount)}`, e.balance > 0 ? h('strong', {}, ` · ${t('balance')}: ${m(e.balance)}`) : null) : null,
+      e.financing ? h('p', {}, h('span', { class: `chip fin-${e.financing}` }, t(`fin_${e.financing}`)), e.financingProvider ? h('span', { class: 'muted small' }, ` ${e.financingProvider}`) : null) : null,
       e.commission > 0 ? h('p', { class: 'muted small' }, `${t('commissionInt')}: ${m(e.commission)}`) : null,
       e.directeur > 0 ? h('p', { class: 'muted small' }, `${t('directeurInt')}: ${m(e.directeur)}`) : null,
       !canWrite ? h('p', { class: 'chip' }, t('readOnly')) : null,
@@ -325,6 +367,10 @@ function detail({ estimate: e, pdf, sign, events }, reload) {
         h('li', {}, h('span', {}, t('subtotal')), h('span', {}, m(e.subtotal))),
         h('li', {}, h('span', {}, 'TPS'), h('span', {}, m(e.tps))),
         h('li', {}, h('span', {}, 'TVQ'), h('span', {}, m(e.tvq))))),
+    e.payments?.length ? h('div', { class: 'card' }, h('p', { class: 'h3' }, t('payments')),
+      h('ul', { class: 'summary' }, e.payments.map((p) => h('li', {},
+        h('span', {}, `${fmtDate(p.date, false)} · ${t(`pm_${p.method}`)}${p.note ? ` · ${p.note}` : ''}`), h('span', {}, m(p.amount)))),
+        h('li', { class: 'strong' }, h('span', {}, t('balance')), h('span', {}, m(e.balance))))) : null,
     e.notes ? h('div', { class: 'card' }, h('p', { class: 'h3' }, t('notes')), h('p', { class: 'pre' }, e.notes)) : null,
     e.internalNote ? h('div', { class: 'card internal' }, h('p', { class: 'h3' }, t('internalNote')), h('p', { class: 'pre' }, e.internalNote)) : null,
     dates.length ? h('div', { class: 'card' }, h('ul', { class: 'summary' }, dates)) : null,

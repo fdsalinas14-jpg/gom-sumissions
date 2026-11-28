@@ -449,6 +449,71 @@ await t('reseña: pide el enlace en Réglages; luego SMS/correo, seguimiento y l
   await marie.api('POST', `/api/estimates?id=${est.id}&action=review_done`);
   assert.equal((await nico.api('GET', '/api/estimates?review=none,requested,not_completed')).data.total, 0);
 });
+await t('pagos: acompte parcial, saldo, financiamiento en curso → aprobado / rechazado', async () => {
+  const { maxi } = ids();
+  const mk = async () => (await marie.api('POST', '/api/estimates', { contact, items: [{ type: 'product', productId: maxi.id, qty: 1, base: 9000 }] })).data.estimate;
+  // Acompte de 2 000 $ → « Acompte reçu », solde = total − 2 000
+  let e = await mk();
+  await marie.api('POST', `/api/estimates?id=${e.id}&action=accept`);
+  let r = await marie.api('POST', `/api/estimates?id=${e.id}&action=payment`, { kind: 'deposit', amount: '2 000', method: 'transfer', note: 'dépôt' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.estimate.status, 'deposit');
+  assert.equal(r.data.estimate.paidAmount, 2000);
+  assert.equal(r.data.estimate.balance, Math.round((e.total - 2000) * 100) / 100);
+  assert.equal(r.data.estimate.payments[0].method, 'transfer');
+  const note = mock.calls.filter((x) => x.path.endsWith('/notes')).pop();
+  assert.match(note.body.body, /paiement reçu 2[\s\u202f\u00a0]000,00/);
+  // Más que el saldo: no
+  assert.equal((await marie.api('POST', `/api/estimates?id=${e.id}&action=payment`, { kind: 'deposit', amount: e.total })).status, 400);
+  assert.equal((await marie.api('POST', `/api/estimates?id=${e.id}&action=payment`, { kind: 'deposit', amount: '0' })).status, 400);
+  // Saldo completo → pagada
+  r = await marie.api('POST', `/api/estimates?id=${e.id}&action=payment`, { kind: 'full', method: 'cheque' });
+  assert.equal(r.data.estimate.status, 'paid');
+  assert.equal(r.data.estimate.balance, 0);
+  assert.equal(r.data.estimate.payments.length, 2);
+  assert.equal((await marie.api('POST', `/api/estimates?id=${e.id}&action=payment`, { kind: 'full' })).status, 409);
+  // Financiamiento: en curso → aprobado (paga el saldo)
+  e = await mk();
+  assert.equal((await marie.api('POST', `/api/estimates?id=${e.id}&action=payment`, { kind: 'deposit', amount: 500 })).status, 409, 'un brouillon no recibe pagos');
+  await marie.api('POST', `/api/estimates?id=${e.id}&action=accept`);
+  await marie.api('POST', `/api/estimates?id=${e.id}&action=payment`, { kind: 'deposit', amount: 500, method: 'card' });
+  r = await marie.api('POST', `/api/estimates?id=${e.id}&action=financing`, { step: 'start', provider: 'Financeit' });
+  assert.equal(r.data.estimate.status, 'financing');
+  assert.equal(r.data.estimate.financing, 'pending');
+  assert.ok(mock.calls.filter((x) => x.path.endsWith('/tags')).pop().body.tags.includes('financement-en-cours'));
+  r = await marie.api('POST', `/api/estimates?id=${e.id}&action=financing`, { step: 'approved' });
+  assert.equal(r.data.estimate.status, 'paid');
+  assert.equal(r.data.estimate.financing, 'approved');
+  assert.equal(r.data.estimate.payments.pop().method, 'financing');
+  assert.ok(mock.calls.filter((x) => x.path.endsWith('/tags')).pop().body.tags.includes('financement-approuve'));
+  // Financiamiento rechazado: vuelve a « Acompte reçu » (había acompte) o « Acceptée »
+  e = await mk();
+  await marie.api('POST', `/api/estimates?id=${e.id}&action=accept`);
+  await marie.api('POST', `/api/estimates?id=${e.id}&action=financing`, { step: 'start' });
+  r = await marie.api('POST', `/api/estimates?id=${e.id}&action=financing`, { step: 'denied' });
+  assert.equal(r.data.estimate.status, 'accepted');
+  assert.equal(r.data.estimate.financing, 'denied');
+  assert.equal((await marie.api('POST', `/api/estimates?id=${e.id}&action=financing`, { step: 'approved' })).status, 409);
+  // Totales por estado incluyen acompte y financiamiento
+  const list = await nico.api('GET', '/api/estimates');
+  assert.ok('deposit' in list.data.stats && 'financing' in list.data.stats);
+});
+await t('texto de una línea modificado a mano: solo en esa soumission', async () => {
+  const { maxi, line } = ids();
+  const r = await marie.api('POST', '/api/estimates', { contact, items: [
+    { type: 'product', productId: maxi.id, qty: 1, base: 9000, description: 'Texte spécial\n- Garantie 10 ans' },
+    { type: 'addon', addonId: line.id, qty: 10, description: 'Lignes neuves, 10 pieds' },
+  ] });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const [eq, ad] = r.data.estimate.lines;
+  assert.equal(eq.description, 'Texte spécial\n- Garantie 10 ans');
+  assert.equal(eq.customDesc, true);
+  assert.equal(ad.description, 'Lignes neuves, 10 pieds');
+  const cat = (await marie.api('GET', '/api/catalog')).data;
+  assert.notEqual(cat.products.find((p) => p.id === maxi.id).descriptionFr, eq.description, 'el catálogo no cambia');
+  const plain = await marie.api('POST', '/api/estimates', { contact, items: [{ type: 'product', productId: maxi.id, qty: 1, base: 9000, description: '   ' }] });
+  assert.equal(plain.data.estimate.lines[0].customDesc, undefined, 'texto vacío = texto del catálogo');
+});
 await t('reseña automática al marcar pagada (si está activada)', async () => {
   const st = (await nico.api('GET', '/api/admin')).data.settings;
   await nico.api('PUT', '/api/admin?section=settings&key=review', { value: { ...st.review, auto: true, channels: ['email'] } });

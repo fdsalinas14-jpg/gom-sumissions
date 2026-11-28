@@ -16,7 +16,14 @@ const fr = {
   navSellers: 'Vendeurs', navSettings: 'Réglages',
 
   // Estados
-  status_draft: 'Brouillon', status_sent: 'Envoyée', status_reminder: 'Rappel envoyé', status_accepted: 'Acceptée', status_lost: 'Perdue', status_paid: 'Payée',
+  status_draft: 'Brouillon', status_sent: 'Envoyée', status_reminder: 'Rappel envoyé', status_accepted: 'Acceptée', status_deposit: 'Acompte reçu', status_financing: 'En financement', status_lost: 'Perdue', status_paid: 'Payée',
+  editText: 'Modifier le texte', editTextHelp: 'Ce texte remplace celui du catalogue pour cette soumission seulement. Une ligne par élément; « - » au début pour une puce.', saveText: 'Garder ce texte', resetText: 'Rétablir le texte du catalogue', textEdited: 'Texte modifié',
+  actPayment: 'Enregistrer un paiement', payFull: 'Paiement complet', payDeposit: 'Acompte / paiement partiel', payFinancing: 'Financement (en cours)',
+  payAmount: 'Montant reçu ($)', payAmountReq: 'Entrez le montant reçu.', payMethod: 'Mode de paiement', payDate: 'Date', payNote: 'Note (facultatif)', payNotePh: 'Ex.: dépôt pour commander l’équipement',
+  pm_transfer: 'Virement', pm_cheque: 'Chèque', pm_cash: 'Comptant', pm_card: 'Carte', pm_financing: 'Financement', pm_other: 'Autre',
+  alreadyPaid: 'Déjà payé', balance: 'Solde', payments: 'Paiements reçus', confirm: 'Confirmer',
+  finProvider: 'Institution de financement (facultatif)', finHelp: 'La soumission passe « En financement ». Ensuite: « Financement approuvé » ou « refusé ».',
+  finApproved: 'Financement approuvé', finDenied: 'Financement refusé', fin_pending: 'Financement en cours', fin_approved: 'Financement approuvé', fin_denied: 'Financement refusé',
   review_none: 'Avis non demandé', review_requested: 'Avis demandé', review_completed: 'Avis reçu', review_not_completed: 'Avis non reçu',
 
   // Lista / tablero
@@ -149,7 +156,14 @@ const en = {
   navQuotes: 'Quotes', navReviews: 'Reviews', navCatalog: 'Catalog', navMore: 'More', navHistory: 'History',
   navSellers: 'Salespeople', navSettings: 'Settings',
 
-  status_draft: 'Draft', status_sent: 'Sent', status_reminder: 'Reminder sent', status_accepted: 'Accepted', status_lost: 'Lost', status_paid: 'Paid',
+  status_draft: 'Draft', status_sent: 'Sent', status_reminder: 'Reminder sent', status_accepted: 'Accepted', status_deposit: 'Deposit received', status_financing: 'Financing', status_lost: 'Lost', status_paid: 'Paid',
+  editText: 'Edit the text', editTextHelp: 'This text replaces the catalogue text for this quote only. One line per item; start with « - » for a bullet.', saveText: 'Keep this text', resetText: 'Restore the catalogue text', textEdited: 'Text edited',
+  actPayment: 'Record a payment', payFull: 'Full payment', payDeposit: 'Deposit / partial payment', payFinancing: 'Financing (in process)',
+  payAmount: 'Amount received ($)', payAmountReq: 'Enter the amount received.', payMethod: 'Payment method', payDate: 'Date', payNote: 'Note (optional)', payNotePh: 'E.g. deposit to order the equipment',
+  pm_transfer: 'Transfer', pm_cheque: 'Cheque', pm_cash: 'Cash', pm_card: 'Card', pm_financing: 'Financing', pm_other: 'Other',
+  alreadyPaid: 'Already paid', balance: 'Balance', payments: 'Payments received', confirm: 'Confirm',
+  finProvider: 'Financing company (optional)', finHelp: 'The quote moves to “Financing”. Then: “Financing approved” or “denied”.',
+  finApproved: 'Financing approved', finDenied: 'Financing denied', fin_pending: 'Financing in process', fin_approved: 'Financing approved', fin_denied: 'Financing denied',
   review_none: 'Review not requested', review_requested: 'Review requested', review_completed: 'Review received', review_not_completed: 'Review not received',
 
   newQuote: 'Make a quote', quotes: 'Quotes', myQuotes: 'My quotes', totalsByStatus: 'Totals by status',
