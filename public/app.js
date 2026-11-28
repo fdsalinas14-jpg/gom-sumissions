@@ -128,12 +128,13 @@ function viewLogin(msg) {
 }
 
 /* ================= Lista / tablero ================= */
-const F = { status: '', seller: '', from: '', to: '', q: '' };
+const F = { status: '', seller: '', from: '', to: '', q: '', deleteReq: '' };
 const qs = (o) => Object.entries(o).filter(([, v]) => v !== '' && v != null).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
 
 function viewHome() {
   const adm = S.user.seesAll;
   const statsBox = h('div', { class: 'stats' });
+  const delBox = h('div');
   const listBox = h('div', {}, loadingBox());
   const countBox = h('p', { class: 'muted' });
   let offset = 0;
@@ -145,6 +146,11 @@ function viewHome() {
       const r = await api('GET', `estimates?${qs({ ...F, limit: 30, offset })}`);
       S.sellers = r.sellers;
       paintStats(r.stats);
+      // Administrateur: demandes de suppression à approuver
+      fill(delBox, S.user.isAdmin && (r.deleteRequests || F.deleteReq) ? h('button', {
+        class: `btn big del-req${F.deleteReq ? ' on' : ''}`, type: 'button',
+        onclick: () => { F.deleteReq = F.deleteReq ? '' : '1'; load(); },
+      }, F.deleteReq ? t('showAllQuotes') : t('deleteRequestsN', r.deleteRequests)) : null);
       fill(countBox, t('countOf', r.total));
       const items = r.estimates.map(quoteCard);
       const ul = more ? listBox.querySelector('ul') : h('ul', { class: 'quotes' });
@@ -187,6 +193,7 @@ function viewHome() {
       h('button', { class: 'btn big hi', type: 'button', onclick: () => startNew() }, t('newQuote')),
       hasDraft() ? h('button', { class: 'btn big', type: 'button', onclick: () => go('new/1') }, t('continueDraft')) : null),
     h('h1', { class: 'h-list' }, adm ? t('quotes') : t('myQuotes')),
+    delBox,
     h('p', { class: 'muted small' }, t('totalsByStatus')),
     statsBox,
     field(t('search'), search),
@@ -206,7 +213,7 @@ function quoteCard(e) {
       h('div', { class: 'q-who' }, e.contact?.name || '—'),
       h('div', { class: 'q-what' }, [quoteNo(e.number), fmtDate(e.createdAt, false), adm || e.seller !== S.user.name ? sellerName(e.seller) : null].filter(Boolean).join(' · '))),
     h('div', { class: 'q-amt' }, m(e.total), e.paidAmount > 0 && e.balance > 0 ? h('span', { class: 'muted small block' }, `${t('balance')} ${m(e.balance)}`) : null),
-    h('div', { class: 'q-chips' }, statusChip(e.status), e.status === 'paid' && e.reviewStatus !== 'none' ? reviewChip(e.reviewStatus) : null)));
+    h('div', { class: 'q-chips' }, statusChip(e.status), e.status === 'paid' && e.reviewStatus !== 'none' ? reviewChip(e.reviewStatus) : null, e.deleteRequest ? h('span', { class: 'chip del-chip' }, t('deleteRequested')) : null)));
 }
 
 /* ================= Detalle ================= */
@@ -299,6 +306,36 @@ function detail({ estimate: e, pdf, sign, events }, reload) {
     panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
 
+  // Demander la suppression (vendeur): raison facultative, l’administrateur approuve
+  const delReqPanel = () => {
+    const reasonIn = input({ placeholder: t('deleteReasonPh') });
+    fill(panel, h('div', { class: 'card send-panel' },
+      h('p', { class: 'h3' }, t('requestDelete')),
+      h('p', { class: 'muted' }, t('requestDeleteHelp')),
+      field(t('payNote'), reasonIn),
+      h('div', { class: 'final-btns' },
+        busyBtn(t('sendDeleteReq'), 'big danger', () => run('delete_request', { reason: reasonIn.value.trim() }), err),
+        h('button', { class: 'btn big', type: 'button', onclick: () => fill(panel) }, t('cancel')))));
+    panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
+  // Marquer perdue: raison (facultatif) → note dans GHL
+  const losePanel = () => {
+    const reasons = ['loseReason_price', 'loseReason_competitor', 'loseReason_noAnswer', 'loseReason_postponed', 'loseReason_other'];
+    const st = { reason: '' };
+    const noteIn = input({ placeholder: t('loseNotePh') });
+    fill(panel, h('div', { class: 'card send-panel' },
+      h('p', { class: 'h3' }, t('actLose')),
+      h('p', { class: 'muted' }, t('loseWhy')),
+      h('div', { class: 'pay-kinds' }, reasons.map((k) => h('label', { class: 'pay-kind' },
+        h('input', { type: 'radio', name: 'losereason', value: k, onchange: () => { st.reason = t(k); } }), h('span', {}, t(k))))),
+      field(t('payNote'), noteIn),
+      h('div', { class: 'final-btns' },
+        busyBtn(t('confirm'), 'big danger', () => run('lose', { reason: [st.reason, noteIn.value.trim()].filter(Boolean).join(' — ') }), err),
+        h('button', { class: 'btn big', type: 'button', onclick: () => fill(panel) }, t('cancel')))));
+    panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
   const S_ = e.status;
   const actions = [];
   if (!canWrite) { /* lecture seule */ } else {
@@ -317,7 +354,12 @@ function detail({ estimate: e, pdf, sign, events }, reload) {
   }
   if (editable) actions.push(h('button', { class: 'btn big', type: 'button', onclick: () => go(`q/${e.id}/edit`) }, t('edit')));
   if (S_ === 'sent' || S_ === 'reminder') actions.push(openBtn(t('actResend'), 'big', 'send'));
-  if (['draft', 'sent', 'reminder', 'accepted', 'deposit', 'financing'].includes(S_)) actions.push(act(t('actLose'), 'big danger-outline', 'lose'));
+  if (['draft', 'sent', 'reminder', 'accepted', 'deposit', 'financing'].includes(S_) || (S_ === 'paid' && adm)) actions.push(h('button', { class: 'btn big danger-outline', type: 'button', onclick: () => losePanel() }, t('actLose')));
+  // Supprimer: seul l’administrateur (2 clics pour confirmer). Le vendeur demande la suppression.
+  if (adm) actions.push(confirmBtn(e.deleteRequest ? t('approveDelete') : t('actDeleteQuote'), t('confirmDeleteQuote'), () => run('delete').catch((x) => fill(err, alertBox(errText(x)))), 'btn big danger'));
+  if (adm && e.deleteRequest) actions.push(act(t('denyDelete'), 'big', 'delete_cancel'));
+  if (!adm && !e.deleteRequest) actions.push(h('button', { class: 'btn big danger-outline', type: 'button', onclick: () => delReqPanel() }, t('requestDelete')));
+  if (!adm && e.deleteRequest && e.deleteRequest.by === S.user.name) actions.push(act(t('cancelDeleteReq'), 'big', 'delete_cancel'));
   }
 
   const statusFix = adm ? (() => {
@@ -336,7 +378,7 @@ function detail({ estimate: e, pdf, sign, events }, reload) {
     .filter(([k]) => e[k]).map(([k, l]) => h('li', {}, h('span', {}, t(l)), h('span', {}, fmtDate(e[k]))));
 
   return [
-    h('p', { class: 'step-of' }, quoteNo(e.number), ' ', statusChip(S_), S_ === 'paid' ? reviewChip(e.reviewStatus) : null),
+    h('p', { class: 'step-of' }, quoteNo(e.number), ' ', statusChip(S_), S_ === 'paid' ? reviewChip(e.reviewStatus) : null, e.deleteRequest ? h('span', { class: 'chip del-chip' }, t('deleteRequested')) : null),
     h('h1', {}, c.name || '—'),
     h('p', { class: 'pick-sub' }, c.phone ? h('a', { href: `tel:${c.phone}` }, c.phone) : null, c.phone && c.email ? ' · ' : '', c.email || ''),
     h('div', { class: 'card' },
@@ -353,6 +395,7 @@ function detail({ estimate: e, pdf, sign, events }, reload) {
       h('p', { class: 'h3' }, `✍ ${t('signedOnline', e.signedName, fmtDate(e.signedAt))}`),
       e.signature ? h('img', { class: 'sig-img', src: e.signature, alt: t('signature') }) : null)
       : ['sent', 'reminder'].includes(S_) ? h('p', { class: 'muted small' }, t('waitingSignature')) : null,
+    e.deleteRequest ? alertBox(t('deleteRequestedBy', sellerName(e.deleteRequest.by), fmtDate(e.deleteRequest.at), e.deleteRequest.reason) + (adm ? '' : ` ${t('waitingAdmin')}`), 'warn') : null,
     err, panel,
     h('div', { class: 'final-btns actions' }, actions),
     h('div', { class: 'card' },
@@ -376,8 +419,7 @@ function detail({ estimate: e, pdf, sign, events }, reload) {
     dates.length ? h('div', { class: 'card' }, h('ul', { class: 'summary' }, dates)) : null,
     statusFix,
     canWrite ? h('div', { class: 'tools' },
-      act(t('actDuplicate'), '', 'duplicate'),
-      S_ === 'draft' || adm ? confirmBtn(t('actDelete'), t('confirmDelete'), () => run('delete').catch((x) => fill(err, alertBox(errText(x))))) : null) : null,
+      act(t('actDuplicate'), '', 'duplicate')) : null,
     events?.length ? [h('p', { class: 'h2' }, t('timeline')), eventList(events)] : null,
   ];
 }

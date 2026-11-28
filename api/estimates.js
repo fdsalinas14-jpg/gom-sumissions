@@ -12,7 +12,7 @@ export default route(['GET', 'POST', 'PUT'], async (req, res, user) => {
       const r = await getRow(user, Q.id);
       return json(res, 200, { estimate: view(r), pdf: pdfLink(r.id), sign: signLink(r.id), events: await listEvents({ targetType: 'estimate', targetId: r.id, limit: 50 }) });
     }
-    const f = { status: Q.status, seller: Q.seller, from: Q.from, to: Q.to, q: Q.q, review: Q.review, limit: Q.limit, offset: Q.offset };
+    const f = { status: Q.status, seller: Q.seller, from: Q.from, to: Q.to, q: Q.q, review: Q.review, deleteReq: Q.deleteReq === '1', limit: Q.limit, offset: Q.offset };
     if (Q.format === 'csv') {
       res.statusCode = 200;
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');

@@ -315,7 +315,7 @@ await t('prix MINIMUM: referencia, no bloquea (la comisión es libre)', async ()
   const r = await marie.api('POST', '/api/estimates', { contact, items: [{ type: 'product', productId: maxi.id, qty: 1, base: 8000, commission: 0 }] }); // 8 000 $ < 9 000 $
   assert.equal(r.status, 200, 'bajo el mínimo: se guarda igual');
   assert.equal(r.data.estimate.lines[0].minPrice, 9000);
-  await marie.api('POST', `/api/estimates?id=${r.data.estimate.id}&action=delete`, {});
+  await nico.api('POST', `/api/estimates?id=${r.data.estimate.id}&action=delete`, {});
   const p = (await nico.api('GET', '/api/catalog?all=1')).data.products.find((x) => x.id === maxi.id);
   assert.deepEqual([p.minPrice, p.ahri, p.subsidy], [9000, '215798837', 2784]);
   await nico.api('PUT', `/api/catalog?type=product&id=${maxi.id}`, { ...maxi, minPrice: 0, ahri: '', subsidy: 0 });
@@ -368,7 +368,7 @@ await t('descripciones largas pasan a la página siguiente; inglés', async () =
   const txt = pdfText((await marie.api('GET', `/api/pdf?id=${r.data.estimate.id}`, undefined, { binary: true })).buf);
   assert.ok(txt.includes('QUOTE') && txt.includes('Point 140') && txt.includes('Page 2 /'), 'multi-página en inglés');
   await nico.api('PUT', `/api/catalog?type=product&id=${maxi.id}`, { ...maxi, descriptionEn: '' });
-  await marie.api('POST', `/api/estimates?id=${r.data.estimate.id}&action=delete`);
+  await nico.api('POST', `/api/estimates?id=${r.data.estimate.id}&action=delete`);
 });
 
 console.log('ciclo de vida y GHL');
@@ -415,7 +415,7 @@ await t('cliente en « Ne pas déranger » (DND): no se envía y el mensaje lo d
   const r = await marie.api('POST', `/api/estimates?id=${c.data.estimate.id}&action=send`, { channels: ['email', 'sms'] });
   assert.equal(r.status, 400);
   assert.match(r.data.error, /Ne pas déranger/);
-  await marie.api('POST', `/api/estimates?id=${c.data.estimate.id}&action=delete`);
+  await nico.api('POST', `/api/estimates?id=${c.data.estimate.id}&action=delete`);
 });
 await t('rappel, aceptada (pipeline Installation), pagada (ganada) — y transiciones inválidas', async () => {
   assert.equal((await marie.api('POST', `/api/estimates?id=${est.id}&action=pay`)).status, 200);
@@ -530,9 +530,56 @@ await t('editar un borrador recalcula; duplicar; borrar solo borradores', async 
   assert.equal(d.data.estimate.total, est.total);
   const u = await marie.api('PUT', `/api/estimates?id=${d.data.estimate.id}`, { items: [{ type: 'product', productId: maxi.id, qty: 1, base: 9000 }] });
   assert.equal(u.data.estimate.lines[0].price, 9900);
-  assert.equal((await marie.api('POST', `/api/estimates?id=${est.id}&action=delete`)).status, 409);
-  assert.equal((await marie.api('POST', `/api/estimates?id=${d.data.estimate.id}&action=delete`)).status, 200);
+  assert.equal((await marie.api('POST', `/api/estimates?id=${est.id}&action=delete`)).status, 403, 'el vendedor no borra una soumission enviada');
+  assert.equal((await marie.api('POST', `/api/estimates?id=${d.data.estimate.id}&action=delete`)).status, 403, 'el vendedor no borra ni sus borradores: pide');
+  assert.equal((await nico.api('POST', `/api/estimates?id=${d.data.estimate.id}&action=delete`)).status, 200);
   assert.equal((await marie.api('POST', `/api/estimates?id=${est.id}&action=set_status`, { status: 'draft' })).status, 403);
+});
+await t('perdida con razón; el administrador borra cualquier soumission (GHL: oportunidad abandonnée + nota)', async () => {
+  const { maxi } = ids();
+  const c = await marie.api('POST', '/api/estimates', { contact, items: [{ type: 'product', productId: maxi.id, qty: 1, base: 9000 }], send: true, channels: ['email'] });
+  const id = c.data.estimate.id;
+  mock.calls.length = 0;
+  const l = await marie.api('POST', `/api/estimates?id=${id}&action=lose`, { reason: 'Prix trop élevé — trop cher' });
+  assert.equal(l.data.estimate.status, 'lost');
+  assert.match(mock.calls.find((x) => x.path.endsWith('/notes')).body.body, /perdue .* raison: Prix trop élevé — trop cher/);
+  assert.equal((await marie.api('POST', `/api/estimates?id=${id}&action=delete`)).status, 403);
+  mock.calls.length = 0;
+  const d = await nico.api('POST', `/api/estimates?id=${id}&action=delete`);
+  assert.equal(d.status, 200, JSON.stringify(d.data));
+  assert.equal(mock.calls.find((x) => x.method === 'PUT' && x.path.startsWith('/opportunities/')).body.status, 'abandoned');
+  assert.match(mock.calls.find((x) => x.path.endsWith('/notes')).body.body, /supprimée de l’application/);
+  assert.equal((await nico.api('GET', `/api/estimates?id=${id}`)).status, 404);
+  // Pagada: solo el admin la puede marcar perdida
+  const p = (await marie.api('POST', '/api/estimates', { contact, items: [{ type: 'product', productId: maxi.id, qty: 1, base: 9000 }] })).data.estimate;
+  await marie.api('POST', `/api/estimates?id=${p.id}&action=accept`);
+  await marie.api('POST', `/api/estimates?id=${p.id}&action=pay`);
+  assert.equal((await marie.api('POST', `/api/estimates?id=${p.id}&action=lose`)).status, 409);
+  assert.equal((await nico.api('POST', `/api/estimates?id=${p.id}&action=lose`)).data.estimate.status, 'lost');
+  await nico.api('POST', `/api/estimates?id=${p.id}&action=delete`);
+});
+await t('supresión: el vendedor la pide, el administrador la aprueba o la rechaza', async () => {
+  const { maxi } = ids();
+  const e = (await marie.api('POST', '/api/estimates', { contact, items: [{ type: 'product', productId: maxi.id, qty: 1, base: 9000 }] })).data.estimate;
+  let r = await marie.api('POST', `/api/estimates?id=${e.id}&action=delete_request`, { reason: 'doublon' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.estimate.deleteRequest.by, 'marie');
+  assert.equal(r.data.estimate.deleteRequest.reason, 'doublon');
+  assert.equal((await marie.api('POST', `/api/estimates?id=${e.id}&action=delete_request`)).status, 409);
+  let list = await nico.api('GET', '/api/estimates?deleteReq=1');
+  assert.equal(list.data.deleteRequests, 1);
+  assert.deepEqual(list.data.estimates.map((x) => x.id), [e.id]);
+  // Rechazada: la soumission sigue
+  r = await nico.api('POST', `/api/estimates?id=${e.id}&action=delete_cancel`);
+  assert.equal(r.data.estimate.deleteRequest, null);
+  // Pedida de nuevo y aprobada: se borra
+  await marie.api('POST', `/api/estimates?id=${e.id}&action=delete_request`);
+  assert.equal((await nico.api('POST', `/api/estimates?id=${e.id}&action=delete`)).status, 200);
+  assert.equal((await nico.api('GET', `/api/estimates?id=${e.id}`)).status, 404);
+  list = await nico.api('GET', '/api/estimates');
+  assert.equal(list.data.deleteRequests, 0);
+  const ev = (await nico.api('GET', '/api/admin?section=events&limit=20')).data.events || [];
+  assert.ok(!ev.length || ev.some((x) => x.action === 'estimate.deleted' && x.details?.requestedBy === 'marie'));
 });
 await t('si GHL no puede enviar, la soumission queda en borrador y avisa', async () => {
   const { maxi } = ids();

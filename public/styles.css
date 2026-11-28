@@ -497,3 +497,8 @@ a.quote { color: inherit; text-decoration: none; }
 .desc-panel { display: grid; gap: 8px; margin-top: 8px; }
 .desc-edit { min-height: 200px; font: 400 16px/1.5 var(--font); }
 .chip.custom-chip { margin-left: 0; background: var(--tint); color: var(--ink); }
+
+/* Demandes de suppression */
+.chip.del-chip { background: #fbeae8; color: var(--bad); }
+.btn.del-req { width: 100%; border-color: var(--bad); color: var(--bad); background: #fff; margin: 4px 0 12px; }
+.btn.del-req.on { background: var(--bad); color: #fff; }
