@@ -581,6 +581,34 @@ await t('supresión: el vendedor la pide, el administrador la aprueba o la recha
   const ev = (await nico.api('GET', '/api/admin?section=events&limit=20')).data.events || [];
   assert.ok(!ev.length || ev.some((x) => x.action === 'estimate.deleted' && x.details?.requestedBy === 'marie'));
 });
+await t('firma después de un acompte: el estado no retrocede; duplicar conserva el texto editado', async () => {
+  const { maxi } = ids();
+  const e = (await marie.api('POST', '/api/estimates', { contact, items: [{ type: 'product', productId: maxi.id, qty: 1, base: 9000, description: 'Texte maison' }], send: true, channels: ['email'] })).data.estimate;
+  await marie.api('POST', `/api/estimates?id=${e.id}&action=payment`, { kind: 'deposit', amount: 1000 });
+  const k = pdfToken(e.id);
+  assert.equal((await anon.api('GET', `/api/sign?id=${e.id}&k=${k}`)).data.signable, true, 'se puede firmar con acompte');
+  const sg = await anon.api('POST', `/api/sign?id=${e.id}&k=${k}`, { name: 'Client Test', signature: pngDataUrl(), agree: true });
+  assert.equal(sg.status, 200, JSON.stringify(sg.data));
+  const after = (await marie.api('GET', `/api/estimates?id=${e.id}`)).data.estimate;
+  assert.equal(after.status, 'deposit');
+  assert.ok(after.signedAt);
+  const d = await marie.api('POST', `/api/estimates?id=${e.id}&action=duplicate`);
+  assert.equal(d.data.estimate.lines[0].description, 'Texte maison');
+  await nico.api('POST', `/api/estimates?id=${d.data.estimate.id}&action=delete`);
+  await nico.api('POST', `/api/estimates?id=${e.id}&action=delete`);
+});
+await t('modificar una soumission con pagos: total ≥ pagado; si sube, vuelve a « Acompte reçu »', async () => {
+  const { maxi } = ids();
+  const e = (await marie.api('POST', '/api/estimates', { contact, items: [{ type: 'product', productId: maxi.id, qty: 1, base: 9000 }] })).data.estimate;
+  await marie.api('POST', `/api/estimates?id=${e.id}&action=accept`);
+  await marie.api('POST', `/api/estimates?id=${e.id}&action=pay`);
+  assert.equal((await nico.api('PUT', `/api/estimates?id=${e.id}`, { items: [{ type: 'product', productId: maxi.id, qty: 1, base: 100 }] })).status, 400);
+  const up = await nico.api('PUT', `/api/estimates?id=${e.id}`, { items: [{ type: 'product', productId: maxi.id, qty: 2, base: 9000 }] });
+  assert.equal(up.status, 200, JSON.stringify(up.data));
+  assert.equal(up.data.estimate.status, 'deposit');
+  assert.ok(up.data.estimate.balance > 0);
+  await nico.api('POST', `/api/estimates?id=${e.id}&action=delete`);
+});
 await t('si GHL no puede enviar, la soumission queda en borrador y avisa', async () => {
   const { maxi } = ids();
   const r = await marie.api('POST', '/api/estimates', { contact: { ...contact, email: '', phone: '' }, items: [{ type: 'product', productId: maxi.id, qty: 1 }], send: true });

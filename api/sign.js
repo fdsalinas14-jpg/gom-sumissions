@@ -50,7 +50,7 @@ export default route(['GET', 'POST'], async (req, res) => {
     subtotal: e.subtotal, tps: e.tps, tvq: e.tvq, total: e.total,
     terms: lang === 'en' ? st.terms_en : st.terms_fr,
     pdf: pdfLink(id),
-    status: e.status, signable: !e.signedAt && ['draft', 'sent', 'reminder', 'lost', 'accepted'].includes(e.status),
+    status: e.status, signable: !e.signedAt && ['draft', 'sent', 'reminder', 'lost', 'accepted', 'deposit', 'financing', 'paid'].includes(e.status),
     signed: e.signedAt ? { name: e.signedName, at: e.signedAt } : null,
   });
 }, { auth: false });
